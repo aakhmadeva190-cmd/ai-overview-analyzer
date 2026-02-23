@@ -1,0 +1,103 @@
+{
+  "name": "AI Overview Analyzer",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai-overview-analyze",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-node",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://serpapi.com/search.json?q={{ encodeURIComponent($json.body.query) }}&api_key=YOUR_SERPAPI_KEY&hl=en&gl=us",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "serpapi-node",
+      "name": "SerpAPI — AI Overview",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $('Webhook').first().json.body;\nconst serpData = $input.first().json;\n\nconst aiOverview = serpData?.ai_overview?.text_blocks\n  ?.filter(b => b.type === 'paragraph')\n  ?.map(b => b.snippet)\n  ?.join(' ') || '';\n\nconst hasAI = aiOverview.length > 10;\n\nreturn [{\n  json: {\n    query: body.query,\n    url: body.url,\n    ai_overview_text: aiOverview,\n    has_ai_overview: hasAI,\n    status: hasAI ? 'ok' : 'no_ai_overview'\n  }\n}];"
+      },
+      "id": "extract-ai-node",
+      "name": "Извлечь AI Overview",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://r.jina.ai/{{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "text/plain"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "scrape-node",
+      "name": "Scrape страницы (Jina.ai)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prev = $('Извлечь AI Overview').first().json;\nconst pageText = ($input.first().json?.data || $input.first().json?.body || '').slice(0, 4000);\n\nreturn [{\n  json: {\n    ...prev,\n    page_text: pageText\n  }\n}];"
+      },
+      "id": "prep-node",
+      "name": "Подготовка данных",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://api.deepseek.com/v1/chat/completions',\n  headers: {\n    'Authorization': 'Bearer YOUR_DEEPSEEK_API_KEY',\n    'Content-Type': 'application/json'\n  },\n  body: JSON.stringify({\n    model: 'deepseek-chat',\n    max_tokens: 800,\n    messages: [{\n      role: 'user',\n      content: 'Query: ' + item.query + '. AI Overview: ' + (item.ai_overview_text || '').substring(0, 400) + '. Page: ' + (item.page_text || '').substring(0, 1000) + '. Return ONLY JSON: {\"entities\": \"e1, e2, e3\", \"gaps\": \"g1. g2. g3\", \"recommendations\": \"r1. r2. r3. r4. r5\"}'\n    }]\n  }),\n  returnFullResponse: false\n});\n\nconst content = (response.choices[0].message.content || '').replace(/```json|```/g, '').trim();\nlet parsed = {};\ntry { parsed = JSON.parse(content); } catch(e) { parsed = {entities: '', gaps: content, recommendations: ''}; }\n\nreturn [{\n  json: {\n    status: item.status || 'ok',\n    ai_overview_text: item.ai_overview_text || '',\n    entities: parsed.entities || '',\n    gaps: parsed.gaps || '',\n    recommendations: parsed.recommendations || ''\n  }\n}];"
+      },
+      "id": "deepseek-code-node",
+      "name": "Code in JavaScript",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[ { "node": "SerpAPI — AI Overview", "type": "main", "index": 0 } ]]
+    },
+    "SerpAPI — AI Overview": {
+      "main": [[ { "node": "Извлечь AI Overview", "type": "main", "index": 0 } ]]
+    },
+    "Извлечь AI Overview": {
+      "main": [[ { "node": "Scrape страницы (Jina.ai)", "type": "main", "index": 0 } ]]
+    },
+    "Scrape страницы (Jina.ai)": {
+      "main": [[ { "node": "Подготовка данных", "type": "main", "index": 0 } ]]
+    },
+    "Подготовка данных": {
+      "main": [[ { "node": "Code in JavaScript", "type": "main", "index": 0 } ]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
